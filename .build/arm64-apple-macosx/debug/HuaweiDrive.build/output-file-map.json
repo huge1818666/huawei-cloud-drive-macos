@@ -1,0 +1,40 @@
+{
+  "": {
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/master.swiftdeps"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/HuaweiDriveApp.swift": {
+    "dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/HuaweiDriveApp.d",
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/HuaweiDriveApp.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/HuaweiDriveApp~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/HuaweiDriveApp.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/HuaweiDriveApp.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MainView.swift": {
+    "dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MainView.d",
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MainView.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MainView~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MainView.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MainView.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MenuBarView.swift": {
+    "dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MenuBarView.d",
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MenuBarView.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MenuBarView~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MenuBarView.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/MenuBarView.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SettingsView.swift": {
+    "dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SettingsView.d",
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SettingsView.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SettingsView~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SettingsView.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SettingsView.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SyncManager.swift": {
+    "dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SyncManager.d",
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SyncManager.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SyncManager~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SyncManager.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/debug/HuaweiDrive.build/SyncManager.dia"
+  }
+}

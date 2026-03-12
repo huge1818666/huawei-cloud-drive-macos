@@ -1,0 +1,66 @@
+client:
+  name: basic
+  file-system: device-agnostic
+tools: {}
+targets:
+  "HuaweiDrive-arm64-apple-macosx26.0-release.exe": ["<HuaweiDrive-arm64-apple-macosx26.0-release.exe>"]
+  "HuaweiDrive-arm64-apple-macosx26.0-release.module": ["<HuaweiDrive-arm64-apple-macosx26.0-release.module>"]
+  "PackageStructure": ["<PackageStructure>"]
+  "main": ["<HuaweiDrive-arm64-apple-macosx26.0-release.exe>","<HuaweiDrive-arm64-apple-macosx26.0-release.module>"]
+  "test": ["<HuaweiDrive-arm64-apple-macosx26.0-release.exe>","<HuaweiDrive-arm64-apple-macosx26.0-release.module>"]
+default: "main"
+nodes:
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/":
+    is-directory-structure: true
+    content-exclusion-patterns: [".git",".build"]
+commands:
+  "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/sources":
+    tool: write-auxiliary-file
+    inputs: ["<sources-file-list>","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/HuaweiDriveApp.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/LogView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MainView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MenuBarView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SettingsView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SyncManager.swift"]
+    outputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/sources"]
+    description: "Write auxiliary file /Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/sources"
+
+  "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.product/Objects.LinkFileList":
+    tool: write-auxiliary-file
+    inputs: ["<link-file-list>","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager.swift.o"]
+    outputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.product/Objects.LinkFileList"]
+    description: "Write auxiliary file /Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.product/Objects.LinkFileList"
+
+  "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/swift-version--1AB21518FC5DEDBE.txt":
+    tool: write-auxiliary-file
+    inputs: ["<swift-get-version>","/Library/Developer/CommandLineTools/usr/bin/swiftc"]
+    outputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/swift-version--1AB21518FC5DEDBE.txt"]
+    always-out-of-date: "true"
+    description: "Write auxiliary file /Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/swift-version--1AB21518FC5DEDBE.txt"
+
+  "<HuaweiDrive-arm64-apple-macosx26.0-release.exe>":
+    tool: phony
+    inputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive"]
+    outputs: ["<HuaweiDrive-arm64-apple-macosx26.0-release.exe>"]
+
+  "<HuaweiDrive-arm64-apple-macosx26.0-release.module>":
+    tool: phony
+    inputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/Modules/HuaweiDrive.swiftmodule"]
+    outputs: ["<HuaweiDrive-arm64-apple-macosx26.0-release.module>"]
+
+  "C.HuaweiDrive-arm64-apple-macosx26.0-release.exe":
+    tool: shell
+    inputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.product/Objects.LinkFileList"]
+    outputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive"]
+    description: "Linking ./.build/arm64-apple-macosx/release/HuaweiDrive"
+    args: ["/Library/Developer/CommandLineTools/usr/bin/swiftc","-L","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release","-o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive","-module-name","HuaweiDrive","-Xlinker","-no_warn_duplicate_libraries","-emit-executable","-Xlinker","-dead_strip","-Xlinker","-alias","-Xlinker","_HuaweiDrive_main","-Xlinker","_main","-Xlinker","-rpath","-Xlinker","@loader_path","@/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.product/Objects.LinkFileList","-Xlinker","-rpath","-Xlinker","/Library/Developer/CommandLineTools/usr/lib/swift-6.2/macosx","-target","arm64-apple-macosx14.0","-I","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-L","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-plugin-path","/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing","-sdk","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-g"]
+
+  "C.HuaweiDrive-arm64-apple-macosx26.0-release.module":
+    tool: shell
+    inputs: ["/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/HuaweiDriveApp.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/LogView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MainView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MenuBarView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SettingsView.swift","/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SyncManager.swift","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/swift-version--1AB21518FC5DEDBE.txt","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/sources"]
+    outputs: ["/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager.swift.o","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/Modules/HuaweiDrive.swiftmodule"]
+    description: "Compiling Swift Module 'HuaweiDrive' (6 sources)"
+    args: ["/Library/Developer/CommandLineTools/usr/bin/swiftc","-module-name","HuaweiDrive","-emit-dependencies","-emit-module","-emit-module-path","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/Modules/HuaweiDrive.swiftmodule","-output-file-map","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/output-file-map.json","-whole-module-optimization","-num-threads","10","-c","@/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/sources","-I","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/Modules","-target","arm64-apple-macosx14.0","-whole-module-optimization","-num-threads","10","-serialize-diagnostics","-O","-j10","-DSWIFT_PACKAGE","-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE","-module-cache-path","/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/ModuleCache","-parseable-output","-Xfrontend","-entry-point-function-name","-Xfrontend","HuaweiDrive_main","-swift-version","5","-I","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-L","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-plugin-path","/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing","-sdk","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-g","-Xcc","-isysroot","-Xcc","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-Xcc","-fPIC","-Xcc","-g","-package-name","huaweidriveapp"]
+
+  "PackageStructure":
+    tool: package-structure-tool
+    inputs: ["/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/","/Users/huge/Projects/HuaweiDriveApp/Package.swift","/Users/huge/Projects/HuaweiDriveApp/Package.resolved"]
+    outputs: ["<PackageStructure>"]
+    description: "Planning build"
+    allow-missing-inputs: true
+

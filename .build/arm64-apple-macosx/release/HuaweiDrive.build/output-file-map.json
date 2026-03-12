@@ -1,0 +1,43 @@
+{
+  "": {
+    "dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDrive.d",
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDrive.o",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/master.swiftdeps"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/HuaweiDriveApp.swift": {
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/HuaweiDriveApp.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/LogView.swift": {
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/LogView.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MainView.swift": {
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MainView.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/MenuBarView.swift": {
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/MenuBarView.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SettingsView.swift": {
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SettingsView.dia"
+  },
+  "/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Sources/SyncManager.swift": {
+    "object": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager.swift.o",
+    "swiftmodule": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager~partial.swiftmodule",
+    "swift-dependencies": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager.swiftdeps",
+    "diagnostics": "/Users/huge/Projects/HuaweiDriveApp/.build/arm64-apple-macosx/release/HuaweiDrive.build/SyncManager.dia"
+  }
+}
