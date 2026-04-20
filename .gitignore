@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+.build-test/
+.cache/
+dist/
+
+HuaweiDrive/Resources/scripts/node_modules/
+HuaweiDrive/Resources/scripts/.hw-drive.db
+HuaweiDrive/Resources/scripts/.hw-drive.db-*
+
+*.swp
+*.swo
