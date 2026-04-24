@@ -22,6 +22,13 @@ struct MenuBarView: View {
             Label(sync.statusMessage, systemImage: statusIcon)
                 .font(.caption)
 
+            if let runtimeErrorMessage = sync.runtimeErrorMessage {
+                Text(runtimeErrorMessage)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if sync.isSyncing && !sync.currentFile.isEmpty {
                 Text(sync.currentFile)
                     .font(.caption2)
@@ -31,7 +38,9 @@ struct MenuBarView: View {
 
             Divider()
 
-            if sync.isAuthorized {
+            if sync.hasRuntimeError {
+                Button("重试初始化") { sync.retrySetup() }
+            } else if sync.isAuthorized {
                 if sync.isSyncing {
                     Button("停止同步") { sync.stopSync() }
                 } else if sync.isWatching {
@@ -70,8 +79,9 @@ struct MenuBarView: View {
     }
 
     private var statusIcon: String {
+        if sync.hasRuntimeError { return "exclamationmark.triangle.fill" }
         if sync.isSyncing { return "arrow.triangle.2.circlepath" }
-        if sync.isWatching { return "eye.fill" }
+        if sync.isWatching { return "arrow.triangle.2.circlepath.circle" }
         if !sync.isAuthorized { return "exclamationmark.triangle" }
         return "checkmark.circle"
     }

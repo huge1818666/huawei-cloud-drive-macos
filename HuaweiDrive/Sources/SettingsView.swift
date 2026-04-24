@@ -2,11 +2,13 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var sync: SyncManager
-    @AppStorage("syncOnLaunch") var syncOnLaunch = false
-    @AppStorage("watchOnLaunch") var watchOnLaunch = true
 
+    @State private var syncOnLaunch = false
+    @State private var watchOnLaunch = true
     @State private var localDir: String = ""
     @State private var remoteFolder: String = ""
+    @State private var versionText = ""
+    @State private var saveErrorMessage: String?
 
     var body: some View {
         Form {
@@ -46,6 +48,17 @@ struct SettingsView: View {
                 }
             }
 
+            if let runtimeErrorMessage = sync.runtimeErrorMessage {
+                Section("运行状态") {
+                    Label(runtimeErrorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Button("重试初始化") {
+                        sync.retrySetup()
+                        loadConfig()
+                    }
+                }
+            }
+
             Section("账号") {
                 if sync.isAuthorized {
                     LabeledContent("用户", value: sync.userName.isEmpty ? "-" : sync.userName)
@@ -65,7 +78,14 @@ struct SettingsView: View {
             Section("关于") {
                 LabeledContent("本地目录", value: localDir.isEmpty ? "~/Desktop" : localDir)
                 LabeledContent("云盘目录", value: remoteFolder.isEmpty ? "Desktop" : remoteFolder)
-                LabeledContent("版本", value: "1.1.0")
+                LabeledContent("版本", value: versionText.isEmpty ? sync.appVersionText : versionText)
+            }
+
+            if let saveErrorMessage {
+                Section {
+                    Label(saveErrorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
             }
         }
         .formStyle(.grouped)
@@ -88,23 +108,27 @@ struct SettingsView: View {
     }
 
     private func loadConfig() {
-        let configPath = sync.scriptDir + "/config.json"
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: configPath)),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return }
-        localDir = json["localDir"] ?? "~/Desktop"
-        remoteFolder = json["remoteFolder"] ?? "Desktop"
+        let snapshot = sync.settingsSnapshot()
+        localDir = snapshot.configuration.localDir
+        remoteFolder = snapshot.configuration.remoteFolder
+        syncOnLaunch = snapshot.syncOnLaunch
+        watchOnLaunch = snapshot.watchOnLaunch
+        versionText = snapshot.versionText
+        saveErrorMessage = nil
     }
 
     private func saveConfig() {
-        let configPath = sync.scriptDir + "/config.json"
-        let cfg: [String: String] = [
-            "localDir": localDir.isEmpty ? "~/Desktop" : localDir,
-            "remoteFolder": remoteFolder.isEmpty ? "Desktop" : remoteFolder
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: URL(fileURLWithPath: configPath))
+        do {
+            try sync.saveSettings(
+                localDir: localDir,
+                remoteFolder: remoteFolder,
+                syncOnLaunch: syncOnLaunch,
+                watchOnLaunch: watchOnLaunch
+            )
+            saveErrorMessage = nil
+        } catch {
+            saveErrorMessage = error.localizedDescription
         }
-        sync.reloadConfig()
     }
 
     private func expandTilde(_ p: String) -> String? {

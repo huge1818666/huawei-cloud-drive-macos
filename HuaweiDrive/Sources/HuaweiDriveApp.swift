@@ -10,6 +10,9 @@ struct HuaweiDriveApp: App {
             MainView()
                 .environmentObject(syncManager)
                 .frame(minWidth: 480, minHeight: 400)
+                .task {
+                    syncManager.performInitialLaunchActionsIfNeeded()
+                }
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 520, height: 500)
@@ -18,7 +21,7 @@ struct HuaweiDriveApp: App {
             MenuBarView()
                 .environmentObject(syncManager)
         } label: {
-            Image(systemName: syncManager.isSyncing ? "arrow.triangle.2.circlepath" : "cloud.fill")
+            Image(systemName: syncManager.menuBarSymbolName)
         }
 
         Settings {

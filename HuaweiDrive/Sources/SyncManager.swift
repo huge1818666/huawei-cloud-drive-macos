@@ -1,63 +1,14 @@
 import Foundation
 import Combine
-
-/// 日志条目
-struct LogEntry: Identifiable {
-    let id = UUID()
-    let time: Date
-    let type: String
-    let message: String
-    let isError: Bool
-}
-
-/// 单个文件的同步状态
-struct SyncItem: Identifiable {
-    let id = UUID()
-    let fileName: String
-    let relativePath: String
-    let size: Int64
-    let sizeStr: String
-    var status: SyncStatus
-    var progress: Double
-    var reason: String
-    var errorMessage: String
-    let timestamp: Date
-
-    enum SyncStatus: String {
-        case pending = "等待中"
-        case uploading = "上传中"
-        case uploaded = "已上传"
-        case failed = "失败"
-        case skipped = "已跳过"
-    }
-}
-
-private struct SyncEvent: Decodable {
-    let type: String
-    let path: String?
-    let name: String?
-    let size: Int64?
-    let sizeStr: String?
-    let reason: String?
-    let detail: String?
-    let sent: Int64?
-    let total: Int64?
-    let received: Int64?
-    let percent: Int?
-    let speed: Int64?
-    let speedStr: String?
-    let error: String?
-    let remoteId: String?
-    let elapsed: String?
-}
+import AppKit
 
 @MainActor
-class SyncManager: ObservableObject {
+final class SyncManager: ObservableObject {
     static let shared = SyncManager()
 
-    @Published var isSyncing = false
-    @Published var isWatching = false
-    @Published var isAuthorized = false
+    @Published private(set) var runtimeMode: SyncRuntimeMode = .idle
+    @Published private(set) var runtimeErrorMessage: String?
+    @Published private(set) var isAuthorized = false
     @Published var items: [SyncItem] = []
     @Published var lastSyncTime: Date?
     @Published var totalFiles = 0
@@ -73,370 +24,347 @@ class SyncManager: ObservableObject {
     @Published var usedSpace = ""
     @Published var totalSpace = ""
     @Published var showSkipped = false
-    @Published var configLocalDir = "~/Desktop"
-    @Published var configRemoteFolder = "Desktop"
+    @Published private(set) var configLocalDir = SyncConfiguration.default.localDir
+    @Published private(set) var configRemoteFolder = SyncConfiguration.default.remoteFolder
     @Published var logs: [LogEntry] = []
 
-    // 跟踪每个文件的已传/总字节，用于计算整体进度
-    private var fileSent: [String: Int64] = [:]   // path -> 已传字节
-    private var fileTotal: [String: Int64] = [:]  // path -> 总字节
+    private let configService: SyncConfigService
+    private let preferences: SyncPreferences
+    private let processRunner: ScriptProcessRunning
+    private let eventReducer: SyncEventReducer
 
-    private var syncProcess: Process?
-    private var watchProcess: Process?
-    let scriptDir: String
-    private var uploadingIndex: [String: Int] = [:]
-    private var configPath: String { scriptDir + "/config.json" }
+    private var reducerState = SyncEventReducer.State()
+    private var didHandleInitialLaunch = false
+    private var userStoppedCommands: Set<ScriptCommand> = []
 
-    init() {
-        scriptDir = NSString(string: "~/Projects/HuaweiDrive").expandingTildeInPath
-        loadConfig()
-        checkAuth()
+    init(
+        configService: SyncConfigService = SyncConfigService(),
+        preferences: SyncPreferences = SyncPreferences(),
+        processRunner: ScriptProcessRunning = ScriptProcessRunner(),
+        eventReducer: SyncEventReducer = SyncEventReducer()
+    ) {
+        self.configService = configService
+        self.preferences = preferences
+        self.processRunner = processRunner
+        self.eventReducer = eventReducer
+
+        prepareRuntime()
+        syncPublishedState()
+        refreshAuthorization()
     }
 
-    var scriptPath: String { scriptDir + "/hw-drive.js" }
-
-    // MARK: - Config
-
-    func loadConfig() {
-        guard let data = FileManager.default.contents(atPath: configPath),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        configLocalDir = json["localDir"] as? String ?? "~/Desktop"
-        configRemoteFolder = json["remoteFolder"] as? String ?? "Desktop"
+    var isSyncing: Bool { runtimeMode.isSyncing }
+    var isWatching: Bool { runtimeMode.isWatching }
+    var hasRuntimeError: Bool { runtimeMode.isError }
+    var scriptDir: String { configService.scriptDirectoryURL.path }
+    var appVersionText: String { configService.displayVersionText }
+    var menuBarSymbolName: String {
+        if hasRuntimeError { return "exclamationmark.triangle.fill" }
+        if isSyncing { return "arrow.triangle.2.circlepath" }
+        if isWatching { return "arrow.triangle.2.circlepath.circle" }
+        return "cloud.fill"
     }
 
-    func updateConfig(localDir: String, remoteFolder: String) {
-        let json: [String: Any] = ["localDir": localDir, "remoteFolder": remoteFolder]
-        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: URL(fileURLWithPath: configPath))
-            configLocalDir = localDir
-            configRemoteFolder = remoteFolder
+    func performInitialLaunchActionsIfNeeded() {
+        guard !didHandleInitialLaunch else { return }
+        didHandleInitialLaunch = true
+
+        guard !hasRuntimeError, isAuthorized else { return }
+
+        switch preferences.startupAction() {
+        case .watch:
+            startWatch()
+        case .sync:
+            startSync()
+        case .none:
+            break
         }
     }
 
-    func reloadConfig() { loadConfig() }
+    func retrySetup() {
+        runtimeMode = .idle
+        runtimeErrorMessage = nil
+        prepareRuntime()
+        syncPublishedState()
+        refreshAuthorization()
+    }
 
-    func clearLogs() { logs.removeAll() }
+    func settingsSnapshot() -> SyncSettingsSnapshot {
+        let configuration = SyncConfiguration(localDir: configLocalDir, remoteFolder: configRemoteFolder)
+        return preferences.snapshot(configuration: configuration, versionText: configService.displayVersionText)
+    }
 
-    // MARK: - Auth
+    func saveSettings(
+        localDir: String,
+        remoteFolder: String,
+        syncOnLaunch: Bool,
+        watchOnLaunch: Bool
+    ) throws {
+        let configuration = SyncConfiguration(
+            localDir: localDir.isEmpty ? SyncConfiguration.default.localDir : localDir,
+            remoteFolder: remoteFolder.isEmpty ? SyncConfiguration.default.remoteFolder : remoteFolder
+        )
+        try configService.saveConfiguration(configuration)
+        preferences.update(syncOnLaunch: syncOnLaunch, watchOnLaunch: watchOnLaunch)
+        applyConfiguration(configuration)
+    }
+
+    func reloadConfig() {
+        loadConfiguration()
+    }
+
+    func clearLogs() {
+        eventReducer.clearLogs(state: &reducerState)
+        syncPublishedState()
+    }
 
     func checkAuth() {
-        let tokenFile = scriptDir + "/ACCESS_TOKEN.DATA"
-        isAuthorized = FileManager.default.fileExists(atPath: tokenFile)
-        if isAuthorized { Task { await fetchInfo() } }
+        refreshAuthorization()
+    }
+
+    func refreshAuthorization() {
+        isAuthorized = configService.authorizationTokenExists()
+        if isAuthorized {
+            Task { await fetchInfo() }
+        } else {
+            reducerState.userName = ""
+            reducerState.usedSpace = ""
+            reducerState.totalSpace = ""
+            syncPublishedState()
+        }
     }
 
     func openAuthInTerminal() {
+        guard !hasRuntimeError else { return }
+
+        let command = processRunner.shellCommand(
+            args: [ScriptCommand.auth.rawValue],
+            scriptDirectoryURL: configService.scriptDirectoryURL,
+            scriptPathURL: configService.scriptPathURL
+        )
         let script = """
         tell application "Terminal"
             activate
-            do script "cd '\(scriptDir)' && node hw-drive.js auth"
+            do script "\(appleScriptEscaped(command))"
         end tell
         """
-        if let s = NSAppleScript(source: script) {
-            var err: NSDictionary?
-            s.executeAndReturnError(&err)
-        }
-    }
 
-    // MARK: - Info
-
-    func fetchInfo() async {
-        let output = await runScript(args: ["info"])
-        for line in output.split(separator: "\n") {
-            let s = String(line)
-            if s.hasPrefix("用户:") {
-                userName = s.replacingOccurrences(of: "用户: ", with: "")
-            } else if s.hasPrefix("容量:") {
-                let parts = s.replacingOccurrences(of: "容量: ", with: "").split(separator: "/")
-                if parts.count == 2 {
-                    usedSpace = parts[0].trimmingCharacters(in: .whitespaces)
-                    totalSpace = parts[1].trimmingCharacters(in: .whitespaces)
-                }
+        if let appleScript = NSAppleScript(source: script) {
+            var errorInfo: NSDictionary?
+            appleScript.executeAndReturnError(&errorInfo)
+            if let errorInfo {
+                applyRuntimeError("无法打开授权终端：\(errorInfo)")
             }
         }
     }
 
-    // MARK: - Actions
+    func fetchInfo() async {
+        guard !hasRuntimeError else { return }
+
+        do {
+            let output = try await processRunner.runOutput(
+                args: [ScriptCommand.info.rawValue],
+                scriptDirectoryURL: configService.scriptDirectoryURL,
+                scriptPathURL: configService.scriptPathURL
+            )
+            eventReducer.applyInfoOutput(output, state: &reducerState)
+            syncPublishedState()
+        } catch {
+            applyRuntimeError("获取云盘信息失败：\(error.localizedDescription)")
+        }
+    }
 
     func startSync() {
-        guard !isSyncing else { return }
-        isSyncing = true
-        resetCounters()
-        statusMessage = "正在同步..."
+        guard runtimeMode == .idle, !hasRuntimeError else { return }
+        userStoppedCommands.remove(.sync)
+        runtimeMode = .syncing
+        runtimeErrorMessage = nil
+        eventReducer.resetForNewRun(state: &reducerState, statusMessage: "正在同步...")
+        syncPublishedState()
+
         Task {
-            await runSyncWithOutput(args: ["sync"])
-            isSyncing = false
-            lastSyncTime = Date()
-            statusMessage = "同步完成 — \(uploadedFiles) 上传, \(skippedFiles) 跳过"
-            if failedFiles > 0 { statusMessage += ", \(failedFiles) 失败" }
-            checkAuth()
+            let exit = await processRunner.runStreaming(
+                command: .sync,
+                args: [ScriptCommand.sync.rawValue],
+                scriptDirectoryURL: configService.scriptDirectoryURL,
+                scriptPathURL: configService.scriptPathURL,
+                onLine: { [weak self] line in
+                    Task { @MainActor in
+                        self?.handleProcessLine(line)
+                    }
+                }
+            )
+            await handleCommandExit(.sync, args: [ScriptCommand.sync.rawValue], exit: exit)
         }
     }
 
     func startWatch() {
-        guard !isWatching else { return }
-        isWatching = true
-        resetCounters()
-        statusMessage = "监听中..."
-        Task {
-            await runSyncWithOutput(args: ["watch"])
-            isWatching = false
-            statusMessage = "监听已停止"
-        }
+        guard runtimeMode == .idle, !hasRuntimeError else { return }
+        userStoppedCommands.remove(.watch)
+        runtimeMode = .watching(retryCount: 0)
+        runtimeErrorMessage = nil
+        eventReducer.resetForNewRun(state: &reducerState, statusMessage: "监听中...")
+        syncPublishedState()
+        launchWatch(retryCount: 0)
     }
 
     func stopWatch() {
-        watchProcess?.terminate(); watchProcess = nil
-        isWatching = false; statusMessage = "已停止监听"
+        userStoppedCommands.insert(.watch)
+        processRunner.terminate(command: .watch)
     }
 
     func stopSync() {
-        syncProcess?.terminate(); syncProcess = nil
-        isSyncing = false; statusMessage = "同步已取消"
+        userStoppedCommands.insert(.sync)
+        processRunner.terminate(command: .sync)
     }
 
-    /// 重试失败的文件（重新跑一次 sync）
     func retryFailed() {
-        // 清掉失败项，重新同步
         items.removeAll(where: { $0.status == .failed })
         failedFiles = 0
+        reducerState.items = items
+        reducerState.failedFiles = failedFiles
         startSync()
     }
 
-    /// 清除失败项
     func dismissFailed() {
         items.removeAll(where: { $0.status == .failed })
         failedFiles = 0
+        reducerState.items = items
+        reducerState.failedFiles = failedFiles
+        syncPublishedState()
     }
 
-    // MARK: - Internal
-
-    private func resetCounters() {
-        items.removeAll()
-        uploadingIndex.removeAll()
-        fileSent.removeAll()
-        fileTotal.removeAll()
-        uploadedFiles = 0; failedFiles = 0; skippedFiles = 0; totalFiles = 0
-        currentProgress = 0; currentSpeedStr = ""
-    }
-
-    private func findNodePath() -> String {
-        for p in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] {
-            if FileManager.default.fileExists(atPath: p) { return p }
-        }
-        return "/usr/bin/env"
-    }
-
-    private func runScript(args: [String]) async -> String {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                let process = Process()
-                let pipe = Pipe()
-                let node = self.findNodePath()
-                process.executableURL = URL(fileURLWithPath: node)
-                process.arguments = node == "/usr/bin/env"
-                    ? ["node", self.scriptPath] + args
-                    : [self.scriptPath] + args
-                process.currentDirectoryURL = URL(fileURLWithPath: self.scriptDir)
-                process.standardOutput = pipe; process.standardError = pipe
-                do {
-                    try process.run(); process.waitUntilExit()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    continuation.resume(returning: String(data: data, encoding: .utf8) ?? "")
-                } catch {
-                    continuation.resume(returning: "")
-                }
-            }
+    private func prepareRuntime() {
+        do {
+            try configService.prepareRuntime(using: processRunner)
+            loadConfiguration()
+        } catch {
+            applyRuntimeError(error.localizedDescription)
         }
     }
 
-    private func runSyncWithOutput(args: [String]) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async { [weak self] in
-                guard let self else { continuation.resume(); return }
-                let process = Process()
-                let pipe = Pipe()
-                let node = self.findNodePath()
-                process.executableURL = URL(fileURLWithPath: node)
-                process.arguments = node == "/usr/bin/env"
-                    ? ["node", self.scriptPath] + args
-                    : [self.scriptPath] + args
-                process.currentDirectoryURL = URL(fileURLWithPath: self.scriptDir)
-                process.standardOutput = pipe; process.standardError = pipe
+    private func loadConfiguration() {
+        do {
+            let configuration = try configService.loadConfiguration()
+            applyConfiguration(configuration)
+        } catch {
+            applyRuntimeError(error.localizedDescription)
+        }
+    }
 
-                if args.first == "watch" { self.watchProcess = process }
-                else { self.syncProcess = process }
+    private func applyConfiguration(_ configuration: SyncConfiguration) {
+        configLocalDir = configuration.localDir
+        configRemoteFolder = configuration.remoteFolder
+    }
 
-                let handle = pipe.fileHandleForReading
-                var buffer = Data()
-                handle.readabilityHandler = { fh in
-                    let data = fh.availableData
-                    guard !data.isEmpty else { return }
-                    buffer.append(data)
-                    while let range = buffer.range(of: Data([0x0A])) {
-                        let lineData = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-                        buffer.removeSubrange(buffer.startIndex...range.lowerBound)
-                        if let line = String(data: lineData, encoding: .utf8) {
-                            self.handleLine(line)
-                        }
+    private func handleProcessLine(_ line: String) {
+        eventReducer.applyLine(line, state: &reducerState)
+        syncPublishedState()
+    }
+
+    private func launchWatch(retryCount: Int) {
+        Task {
+            let exit = await processRunner.runStreaming(
+                command: .watch,
+                args: [ScriptCommand.watch.rawValue],
+                scriptDirectoryURL: configService.scriptDirectoryURL,
+                scriptPathURL: configService.scriptPathURL,
+                onLine: { [weak self] line in
+                    Task { @MainActor in
+                        self?.handleProcessLine(line)
                     }
                 }
-                do { try process.run(); process.waitUntilExit() }
-                catch { DispatchQueue.main.async { self.statusMessage = "错误: \(error.localizedDescription)" } }
-                handle.readabilityHandler = nil
-                continuation.resume()
-            }
+            )
+            await handleCommandExit(.watch, args: [ScriptCommand.watch.rawValue], exit: exit, currentRetryCount: retryCount)
         }
     }
 
-    private nonisolated func handleLine(_ line: String) {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let data = trimmed.data(using: .utf8),
-              let event = try? JSONDecoder().decode(SyncEvent.self, from: data) else { return }
-        DispatchQueue.main.async { [weak self] in self?.processEvent(event) }
-    }
+    private func handleCommandExit(
+        _ command: ScriptCommand,
+        args: [String],
+        exit: ScriptProcessExit,
+        currentRetryCount: Int = 0
+    ) async {
+        eventReducer.recordProcessExit(command: command, args: args, exit: exit, state: &reducerState)
 
-    private func processEvent(_ e: SyncEvent) {
-        // 记录日志
-        let logMsg: String
-        let isError: Bool
-        switch e.type {
-        case "upload_start": logMsg = "开始上传: \(e.name ?? e.path ?? "")"; isError = false
-        case "upload_done": logMsg = "上传完成: \(e.name ?? "") (\(e.elapsed ?? "")s)"; isError = false
-        case "upload_fail": logMsg = "上传失败: \(e.name ?? "") — \(e.error ?? "未知")"; isError = true
-        case "skip": logMsg = "跳过: \(e.name ?? "") (\(e.detail ?? e.reason ?? ""))"; isError = false
-        case "mkdir": logMsg = "创建文件夹: \(e.path ?? "")"; isError = false
-        case "sync_start": logMsg = "开始同步"; isError = false
-        case "sync_done": logMsg = "同步完成"; isError = false
-        case "watch_start": logMsg = "开始监听"; isError = false
-        case "watch_stop": logMsg = "停止监听"; isError = false
-        case "download_start": logMsg = "开始下载: \(e.name ?? "")"; isError = false
-        case "download_done": logMsg = "下载完成: \(e.name ?? "")"; isError = false
-        default: logMsg = ""; isError = false
-        }
-        if !logMsg.isEmpty && e.type != "upload_progress" && e.type != "download_progress" {
-            let entry = LogEntry(time: Date(), type: e.type, message: logMsg, isError: isError)
-            logs.insert(entry, at: 0) // 最新的排最前
-            if logs.count > 2000 { logs.removeLast(500) } // 防止无限增长
+        let wasStoppedByUser = userStoppedCommands.contains(command)
+        userStoppedCommands.remove(command)
+
+        if let launchError = exit.launchError {
+            applyRuntimeError("启动同步引擎失败：\(launchError)")
+            syncPublishedState()
+            return
         }
 
-        switch e.type {
-
-        case "sync_start":
-            statusMessage = "正在同步..."
-
-        case "upload_start":
-            guard let path = e.path, let name = e.name else { return }
-            totalFiles += 1
-            currentFile = path; currentSizeStr = e.sizeStr ?? ""
-            fileTotal[path] = e.size ?? 0
-            fileSent[path] = 0
-
-            let reasonText: String
-            switch e.reason {
-            case "new": reasonText = "新文件"
-            case "modified": reasonText = "已修改"
-            case "diff": reasonText = "内容不同"
-            case "size_diff": reasonText = "大小不同"
-            default: reasonText = ""
-            }
-
-            let item = SyncItem(fileName: name, relativePath: path, size: e.size ?? 0,
-                                sizeStr: e.sizeStr ?? "", status: .uploading, progress: 0,
-                                reason: reasonText, errorMessage: "", timestamp: Date())
-            items.insert(item, at: 0)
-            uploadingIndex[path] = 0
-            for (k, v) in uploadingIndex where k != path { uploadingIndex[k] = v + 1 }
-            statusMessage = "上传: \(name) (\(e.sizeStr ?? ""))"
-
-        case "upload_progress":
-            guard let path = e.path, let idx = uploadingIndex[path], idx < items.count else { return }
-            let pct = Double(e.percent ?? 0) / 100.0
-            items[idx].progress = pct
-            fileSent[path] = e.sent ?? 0
-            // 整体进度 = 所有文件已传字节之和 / 所有文件总字节之和
-            let totalSent = fileSent.values.reduce(Int64(0), +)
-            let totalSize = fileTotal.values.reduce(Int64(0), +)
-            currentProgress = totalSize > 0 ? Double(totalSent) / Double(totalSize) : 0
-            currentSpeedStr = e.speedStr ?? ""
-            if let sent = e.sent, let total = e.total {
-                statusMessage = "↑ \(items[idx].fileName) — \(formatBytes(sent))/\(formatBytes(total))  \(e.speedStr ?? "")"
-            }
-
-        case "upload_done":
-            guard let path = e.path, let idx = uploadingIndex[path], idx < items.count else { return }
-            items[idx].status = .uploaded; items[idx].progress = 1.0
-            uploadedFiles += 1
-            fileSent[path] = fileTotal[path] ?? fileSent[path] ?? 0
-            uploadingIndex.removeValue(forKey: path)
-            currentSpeedStr = ""
-
-        case "upload_fail":
-            guard let path = e.path else { return }
-            if let idx = uploadingIndex[path], idx < items.count {
-                items[idx].status = .failed
-                items[idx].errorMessage = e.error ?? "未知错误"
-            }
-            failedFiles += 1
-            uploadingIndex.removeValue(forKey: path)
-            statusMessage = "上传失败: \(e.name ?? path)"
-
-        case "skip":
-            skippedFiles += 1
-            guard let path = e.path, let name = e.name else { return }
-            // 如果这个文件之前已经发了 upload_start，更新它的状态而不是新建
-            if let idx = uploadingIndex[path], idx < items.count {
-                items[idx].status = .skipped
-                items[idx].progress = 1.0
-                items[idx].reason = e.detail ?? "已跳过"
-                uploadingIndex.removeValue(forKey: path)
-                // 从 totalFiles 里减掉（因为 upload_start 时加了1）
-                totalFiles = max(0, totalFiles - 1)
+        switch command {
+        case .sync:
+            let transition = SyncRuntimeMode.transitionAfterProcessExit(
+                from: runtimeMode,
+                operation: .sync,
+                exitCode: exit.exitCode,
+                wasStoppedByUser: wasStoppedByUser
+            )
+            runtimeMode = transition.mode
+            runtimeErrorMessage = transition.mode.isError ? transition.statusMessage : nil
+            if exit.exitCode == 0 && !wasStoppedByUser {
+                reducerState.lastSyncTime = Date()
+                reducerState.statusMessage = eventReducer.syncSummary(for: reducerState)
+                refreshAuthorization()
             } else {
-                let item = SyncItem(fileName: name, relativePath: path, size: e.size ?? 0,
-                                    sizeStr: e.sizeStr ?? "", status: .skipped, progress: 1.0,
-                                    reason: e.detail ?? "已跳过", errorMessage: "", timestamp: Date())
-                items.append(item) // 跳过的放最后
+                reducerState.statusMessage = transition.statusMessage
+            }
+            syncPublishedState()
+
+        case .watch:
+            let transition = SyncRuntimeMode.transitionAfterProcessExit(
+                from: .watching(retryCount: currentRetryCount),
+                operation: .watch,
+                exitCode: exit.exitCode,
+                wasStoppedByUser: wasStoppedByUser
+            )
+            runtimeMode = transition.mode
+            runtimeErrorMessage = transition.mode.isError ? transition.statusMessage : nil
+            reducerState.statusMessage = transition.statusMessage
+            syncPublishedState()
+
+            if let retryDelay = transition.retryDelay, case .watching(let nextRetryCount) = transition.mode {
+                try? await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
+                guard runtimeMode == .watching(retryCount: nextRetryCount) else { return }
+                launchWatch(retryCount: nextRetryCount)
             }
 
-        case "mkdir":
-            if let path = e.path { statusMessage = "创建文件夹: \(path)/" }
-
-        case "watch_start":
-            statusMessage = "👀 监听中，等待文件变化..."
-
-        case "watch_stop":
-            statusMessage = "监听已停止"
-
-        case "sync_done":
-            statusMessage = "同步完成"
-
-        case "download_start":
-            if let name = e.name {
-                currentFile = name; currentProgress = 0; currentSpeedStr = ""
-                statusMessage = "下载: \(name) (\(e.sizeStr ?? ""))"
-            }
-
-        case "download_progress":
-            let pct = Double(e.percent ?? 0) / 100.0
-            currentProgress = pct; currentSpeedStr = e.speedStr ?? ""
-            if let received = e.received, let total = e.total {
-                statusMessage = "↓ \(e.path ?? "") — \(formatBytes(received))/\(formatBytes(total))  \(e.speedStr ?? "")"
-            }
-
-        case "download_done":
-            currentProgress = 1.0; currentSpeedStr = ""
-            statusMessage = "下载完成: \(e.name ?? "") (\(e.elapsed ?? "")s)"
-
-        default: break
+        case .auth, .info:
+            break
         }
     }
 
-    private func formatBytes(_ bytes: Int64) -> String {
-        if bytes < 1024 { return "\(bytes) B" }
-        if bytes < 1024 * 1024 { return String(format: "%.1f KB", Double(bytes) / 1024) }
-        if bytes < 1024 * 1024 * 1024 { return String(format: "%.1f MB", Double(bytes) / 1024 / 1024) }
-        return String(format: "%.2f GB", Double(bytes) / 1024 / 1024 / 1024)
+    private func applyRuntimeError(_ message: String) {
+        runtimeMode = .error(message)
+        runtimeErrorMessage = message
+        eventReducer.applyRuntimeError(message, state: &reducerState)
+        syncPublishedState()
+    }
+
+    private func syncPublishedState() {
+        items = reducerState.items
+        lastSyncTime = reducerState.lastSyncTime
+        totalFiles = reducerState.totalFiles
+        uploadedFiles = reducerState.uploadedFiles
+        failedFiles = reducerState.failedFiles
+        skippedFiles = reducerState.skippedFiles
+        currentFile = reducerState.currentFile
+        currentProgress = reducerState.currentProgress
+        currentSizeStr = reducerState.currentSizeStr
+        currentSpeedStr = reducerState.currentSpeedStr
+        statusMessage = reducerState.statusMessage
+        userName = reducerState.userName
+        usedSpace = reducerState.usedSpace
+        totalSpace = reducerState.totalSpace
+        logs = reducerState.logs
+    }
+
+    private func appleScriptEscaped(_ value: String) -> String {
+        value.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
     }
 }

@@ -11,6 +11,11 @@ struct MainView: View {
                 .padding(.vertical, 16)
                 .background(.ultraThinMaterial)
 
+            if let runtimeErrorMessage = sync.runtimeErrorMessage {
+                Divider()
+                runtimeErrorBanner(runtimeErrorMessage)
+            }
+
             Divider()
 
             if sync.items.isEmpty {
@@ -83,6 +88,7 @@ struct MainView: View {
     private var statusColor: Color {
         if sync.isSyncing { return .blue }
         if sync.isWatching { return .green }
+        if sync.hasRuntimeError { return .orange }
         if !sync.isAuthorized { return .red }
         return .gray
     }
@@ -90,6 +96,7 @@ struct MainView: View {
     private var statusText: String {
         if sync.isSyncing { return "同步中" }
         if sync.isWatching { return "监听中" }
+        if sync.hasRuntimeError { return "异常" }
         if !sync.isAuthorized { return "未授权" }
         return "就绪"
     }
@@ -102,9 +109,15 @@ struct MainView: View {
             Image(systemName: "tray")
                 .font(.system(size: 40))
                 .foregroundStyle(.tertiary)
-            Text("暂无同步记录")
-                .foregroundStyle(.secondary)
-            if sync.isAuthorized {
+            Text(sync.hasRuntimeError ? "同步引擎未就绪" : "暂无同步记录")
+                .foregroundStyle(sync.hasRuntimeError ? .orange : .secondary)
+            if let runtimeErrorMessage = sync.runtimeErrorMessage {
+                Text(runtimeErrorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            } else if sync.isAuthorized {
                 Text("点击「同步」将本地文件上传到云盘")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -223,7 +236,10 @@ struct MainView: View {
 
             Spacer()
 
-            if !sync.isAuthorized {
+            if sync.hasRuntimeError {
+                Button("重试初始化") { sync.retrySetup() }
+                    .controlSize(.small)
+            } else if !sync.isAuthorized {
                 Button("授权") { sync.openAuthInTerminal() }
                     .controlSize(.small)
                 Button { sync.checkAuth() } label: {
@@ -249,7 +265,7 @@ struct MainView: View {
                     Button {
                         sync.startWatch()
                     } label: {
-                        Label("监听", systemImage: "eye")
+                        Label("监听", systemImage: "arrow.triangle.2.circlepath.circle")
                     }
                     .controlSize(.small)
                     .help("监听目录变化，自动上传")
@@ -269,6 +285,26 @@ struct MainView: View {
                 }
             }
         }
+    }
+
+    private func runtimeErrorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("同步引擎初始化失败")
+                    .font(.caption.weight(.semibold))
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("重试") { sync.retrySetup() }
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.08))
     }
 }
 
