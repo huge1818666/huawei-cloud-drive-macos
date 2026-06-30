@@ -6,13 +6,15 @@ struct LogEntry: Identifiable, Equatable {
     let type: String
     let message: String
     let isError: Bool
+    let path: String?
 
-    init(id: UUID = UUID(), time: Date, type: String, message: String, isError: Bool) {
+    init(id: UUID = UUID(), time: Date, type: String, message: String, isError: Bool, path: String? = nil) {
         self.id = id
         self.time = time
         self.type = type
         self.message = message
         self.isError = isError
+        self.path = path
     }
 }
 
@@ -61,11 +63,66 @@ struct SyncItem: Identifiable, Equatable {
     }
 }
 
-struct SyncConfiguration: Codable, Equatable {
+struct SyncRootConfiguration: Codable, Equatable {
     var localDir: String
     var remoteFolder: String
 
-    static let `default` = SyncConfiguration(localDir: "~/Desktop", remoteFolder: "Desktop")
+    static let `default` = SyncRootConfiguration(localDir: "~/Desktop", remoteFolder: "Desktop")
+
+    init(localDir: String, remoteFolder: String) {
+        self.localDir = localDir
+        self.remoteFolder = remoteFolder
+    }
+
+    func normalized(fallback: SyncRootConfiguration = .default) -> SyncRootConfiguration {
+        SyncRootConfiguration(
+            localDir: localDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback.localDir : localDir,
+            remoteFolder: remoteFolder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback.remoteFolder : remoteFolder
+        )
+    }
+}
+
+struct SyncConfiguration: Codable, Equatable {
+    var localDir: String
+    var remoteFolder: String
+    var syncRoots: [SyncRootConfiguration]
+    var safeMode: Bool
+
+    static let `default` = SyncConfiguration(syncRoots: [.default], safeMode: true)
+
+    init(localDir: String, remoteFolder: String, safeMode: Bool = true) {
+        self.init(syncRoots: [SyncRootConfiguration(localDir: localDir, remoteFolder: remoteFolder)], safeMode: safeMode)
+    }
+
+    init(syncRoots: [SyncRootConfiguration], safeMode: Bool = true) {
+        let normalizedRoots = syncRoots.map { $0.normalized() }
+        let roots = normalizedRoots.isEmpty ? [SyncRootConfiguration.default] : normalizedRoots
+        self.syncRoots = roots
+        self.localDir = roots[0].localDir
+        self.remoteFolder = roots[0].remoteFolder
+        self.safeMode = safeMode
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case localDir
+        case remoteFolder
+        case syncRoots
+        case safeMode
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let safeMode = try container.decodeIfPresent(Bool.self, forKey: .safeMode) ?? Self.default.safeMode
+        let decodedRoots = try container.decodeIfPresent([SyncRootConfiguration].self, forKey: .syncRoots)
+        if let decodedRoots, !decodedRoots.isEmpty {
+            self.init(syncRoots: decodedRoots, safeMode: safeMode)
+            return
+        }
+
+        let localDir = try container.decodeIfPresent(String.self, forKey: .localDir) ?? Self.default.localDir
+        let remoteFolder = try container.decodeIfPresent(String.self, forKey: .remoteFolder) ?? Self.default.remoteFolder
+        self.init(localDir: localDir, remoteFolder: remoteFolder, safeMode: safeMode)
+    }
 }
 
 struct SyncSettingsSnapshot: Equatable {

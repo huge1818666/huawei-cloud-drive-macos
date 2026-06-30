@@ -31,6 +31,10 @@ struct MainView: View {
                 .padding(.vertical, 12)
                 .background(.ultraThinMaterial)
         }
+        .sheet(isPresented: $sync.isAuthorizationPresented) {
+            AuthView()
+                .environmentObject(sync)
+        }
     }
 
     // MARK: - Header
@@ -86,6 +90,7 @@ struct MainView: View {
     }
 
     private var statusColor: Color {
+        if sync.isPreparing { return .blue }
         if sync.isSyncing { return .blue }
         if sync.isWatching { return .green }
         if sync.hasRuntimeError { return .orange }
@@ -94,6 +99,7 @@ struct MainView: View {
     }
 
     private var statusText: String {
+        if sync.isPreparing { return "初始化" }
         if sync.isSyncing { return "同步中" }
         if sync.isWatching { return "监听中" }
         if sync.hasRuntimeError { return "异常" }
@@ -109,7 +115,7 @@ struct MainView: View {
             Image(systemName: "tray")
                 .font(.system(size: 40))
                 .foregroundStyle(.tertiary)
-            Text(sync.hasRuntimeError ? "同步引擎未就绪" : "暂无同步记录")
+            Text(sync.isPreparing ? "同步引擎初始化中" : (sync.hasRuntimeError ? "同步引擎未就绪" : "暂无同步记录"))
                 .foregroundStyle(sync.hasRuntimeError ? .orange : .secondary)
             if let runtimeErrorMessage = sync.runtimeErrorMessage {
                 Text(runtimeErrorMessage)
@@ -236,11 +242,14 @@ struct MainView: View {
 
             Spacer()
 
-            if sync.hasRuntimeError {
+            if sync.isPreparing {
+                ProgressView()
+                    .controlSize(.small)
+            } else if sync.hasRuntimeError {
                 Button("重试初始化") { sync.retrySetup() }
                     .controlSize(.small)
             } else if !sync.isAuthorized {
-                Button("授权") { sync.openAuthInTerminal() }
+                Button("授权") { sync.beginAuthorization() }
                     .controlSize(.small)
                 Button { sync.checkAuth() } label: {
                     Image(systemName: "arrow.clockwise")

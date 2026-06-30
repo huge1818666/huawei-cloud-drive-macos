@@ -1,6 +1,6 @@
 import Foundation
 import Combine
-import AppKit
+import ServiceManagement
 
 @MainActor
 final class SyncManager: ObservableObject {
@@ -26,6 +26,10 @@ final class SyncManager: ObservableObject {
     @Published var showSkipped = false
     @Published private(set) var configLocalDir = SyncConfiguration.default.localDir
     @Published private(set) var configRemoteFolder = SyncConfiguration.default.remoteFolder
+    @Published private(set) var configSyncRoots = SyncConfiguration.default.syncRoots
+    @Published private(set) var configSafeMode = SyncConfiguration.default.safeMode
+    @Published private(set) var launchAtLogin = false
+    @Published var isAuthorizationPresented = false
     @Published var logs: [LogEntry] = []
 
     private let configService: SyncConfigService
@@ -36,6 +40,8 @@ final class SyncManager: ObservableObject {
     private var reducerState = SyncEventReducer.State()
     private var didHandleInitialLaunch = false
     private var userStoppedCommands: Set<ScriptCommand> = []
+    private var shouldRestartWatchAfterAuthorization = false
+    private var authorizationExpiredMessage: String?
 
     init(
         configService: SyncConfigService = SyncConfigService(),
@@ -48,12 +54,12 @@ final class SyncManager: ObservableObject {
         self.processRunner = processRunner
         self.eventReducer = eventReducer
 
-        prepareRuntime()
-        syncPublishedState()
-        refreshAuthorization()
+        refreshLaunchAtLoginStatus()
+        beginRuntimePreparation()
     }
 
     var isSyncing: Bool { runtimeMode.isSyncing }
+    var isPreparing: Bool { runtimeMode.isPreparing }
     var isWatching: Bool { runtimeMode.isWatching }
     var hasRuntimeError: Bool { runtimeMode.isError }
     var scriptDir: String { configService.scriptDirectoryURL.path }
@@ -67,9 +73,10 @@ final class SyncManager: ObservableObject {
 
     func performInitialLaunchActionsIfNeeded() {
         guard !didHandleInitialLaunch else { return }
-        didHandleInitialLaunch = true
+        guard !isPreparing else { return }
 
         guard !hasRuntimeError, isAuthorized else { return }
+        didHandleInitialLaunch = true
 
         switch preferences.startupAction() {
         case .watch:
@@ -82,28 +89,39 @@ final class SyncManager: ObservableObject {
     }
 
     func retrySetup() {
-        runtimeMode = .idle
-        runtimeErrorMessage = nil
-        prepareRuntime()
-        syncPublishedState()
-        refreshAuthorization()
+        didHandleInitialLaunch = false
+        beginRuntimePreparation()
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) throws {
+        if enabled {
+            try SMAppService.mainApp.register()
+        } else {
+            try SMAppService.mainApp.unregister()
+        }
+        refreshLaunchAtLoginStatus()
     }
 
     func settingsSnapshot() -> SyncSettingsSnapshot {
-        let configuration = SyncConfiguration(localDir: configLocalDir, remoteFolder: configRemoteFolder)
+        let configuration = SyncConfiguration(syncRoots: configSyncRoots, safeMode: configSafeMode)
         return preferences.snapshot(configuration: configuration, versionText: configService.displayVersionText)
     }
 
     func saveSettings(
-        localDir: String,
-        remoteFolder: String,
+        syncRoots: [SyncRootConfiguration],
+        safeMode: Bool,
         syncOnLaunch: Bool,
         watchOnLaunch: Bool
     ) throws {
         let configuration = SyncConfiguration(
-            localDir: localDir.isEmpty ? SyncConfiguration.default.localDir : localDir,
-            remoteFolder: remoteFolder.isEmpty ? SyncConfiguration.default.remoteFolder : remoteFolder
+            syncRoots: syncRoots.isEmpty ? SyncConfiguration.default.syncRoots : syncRoots,
+            safeMode: safeMode
         )
+        try Self.validateSyncRoots(configuration.syncRoots)
         try configService.saveConfiguration(configuration)
         preferences.update(syncOnLaunch: syncOnLaunch, watchOnLaunch: watchOnLaunch)
         applyConfiguration(configuration)
@@ -122,6 +140,55 @@ final class SyncManager: ObservableObject {
         refreshAuthorization()
     }
 
+    func beginAuthorization() {
+        guard !isPreparing else { return }
+        isAuthorizationPresented = true
+    }
+
+    func authorizationURL() async throws -> URL {
+        guard !isPreparing else {
+            throw SyncAuthorizationError.runtimeNotReady
+        }
+
+        let output = try await processRunner.runOutput(
+            args: [ScriptCommand.authURL.rawValue],
+            scriptDirectoryURL: configService.scriptDirectoryURL,
+            scriptPathURL: configService.scriptPathURL
+        )
+        let value = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: value) else {
+            throw SyncAuthorizationError.invalidAuthorizeURL(value)
+        }
+        return url
+    }
+
+    func completeAuthorization(code: String) async throws {
+        guard !isPreparing else {
+            throw SyncAuthorizationError.runtimeNotReady
+        }
+
+        let shouldResumeWatch = runtimeMode.isWatching || shouldRestartWatchAfterAuthorization
+        _ = try await processRunner.runOutput(
+            args: [ScriptCommand.exchange.rawValue, code],
+            scriptDirectoryURL: configService.scriptDirectoryURL,
+            scriptPathURL: configService.scriptPathURL
+        )
+        authorizationExpiredMessage = nil
+        reducerState.statusMessage = "授权成功"
+        eventReducer.clearAuthorizationFailures(state: &reducerState)
+        isAuthorized = true
+        syncPublishedState()
+        refreshAuthorization()
+        if shouldResumeWatch {
+            if !runtimeMode.isWatching {
+                shouldRestartWatchAfterAuthorization = false
+                startWatch()
+                return
+            }
+            restartWatchAfterAuthorization()
+        }
+    }
+
     func refreshAuthorization() {
         isAuthorized = configService.authorizationTokenExists()
         if isAuthorized {
@@ -131,30 +198,6 @@ final class SyncManager: ObservableObject {
             reducerState.usedSpace = ""
             reducerState.totalSpace = ""
             syncPublishedState()
-        }
-    }
-
-    func openAuthInTerminal() {
-        guard !hasRuntimeError else { return }
-
-        let command = processRunner.shellCommand(
-            args: [ScriptCommand.auth.rawValue],
-            scriptDirectoryURL: configService.scriptDirectoryURL,
-            scriptPathURL: configService.scriptPathURL
-        )
-        let script = """
-        tell application "Terminal"
-            activate
-            do script "\(appleScriptEscaped(command))"
-        end tell
-        """
-
-        if let appleScript = NSAppleScript(source: script) {
-            var errorInfo: NSDictionary?
-            appleScript.executeAndReturnError(&errorInfo)
-            if let errorInfo {
-                applyRuntimeError("无法打开授权终端：\(errorInfo)")
-            }
         }
     }
 
@@ -170,7 +213,12 @@ final class SyncManager: ObservableObject {
             eventReducer.applyInfoOutput(output, state: &reducerState)
             syncPublishedState()
         } catch {
-            applyRuntimeError("获取云盘信息失败：\(error.localizedDescription)")
+            isAuthorized = false
+            reducerState.userName = ""
+            reducerState.usedSpace = ""
+            reducerState.totalSpace = ""
+            eventReducer.applyRuntimeError("获取云盘信息失败：\(error.localizedDescription)", state: &reducerState)
+            syncPublishedState()
         }
     }
 
@@ -234,11 +282,41 @@ final class SyncManager: ObservableObject {
         syncPublishedState()
     }
 
-    private func prepareRuntime() {
-        do {
-            try configService.prepareRuntime(using: processRunner)
-            loadConfiguration()
-        } catch {
+    private func beginRuntimePreparation() {
+        guard !isPreparing else { return }
+        runtimeMode = .preparing
+        runtimeErrorMessage = nil
+        reducerState.statusMessage = "正在初始化同步引擎..."
+        syncPublishedState()
+
+        let configService = self.configService
+        let processRunner = self.processRunner
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: Result<SyncConfiguration, Error>
+            do {
+                try configService.prepareRuntime(using: processRunner)
+                result = .success(try configService.loadConfiguration())
+            } catch {
+                result = .failure(error)
+            }
+
+            Task { @MainActor [weak self] in
+                self?.completeRuntimePreparation(result)
+            }
+        }
+    }
+
+    private func completeRuntimePreparation(_ result: Result<SyncConfiguration, Error>) {
+        switch result {
+        case .success(let configuration):
+            runtimeMode = .idle
+            runtimeErrorMessage = nil
+            reducerState.statusMessage = "就绪"
+            applyConfiguration(configuration)
+            syncPublishedState()
+            refreshAuthorization()
+            performInitialLaunchActionsIfNeeded()
+        case .failure(let error):
             applyRuntimeError(error.localizedDescription)
         }
     }
@@ -255,10 +333,92 @@ final class SyncManager: ObservableObject {
     private func applyConfiguration(_ configuration: SyncConfiguration) {
         configLocalDir = configuration.localDir
         configRemoteFolder = configuration.remoteFolder
+        configSyncRoots = configuration.syncRoots
+        configSafeMode = configuration.safeMode
+    }
+
+    private static func validateSyncRoots(_ roots: [SyncRootConfiguration]) throws {
+        var seenLocal: [String: SyncRootConfiguration] = [:]
+        var seenRemote: [String: SyncRootConfiguration] = [:]
+        let expanded = roots.map { root in
+            (root: root, localPath: canonicalLocalPath(root.localDir))
+        }
+
+        for item in expanded {
+            let localKey = item.localPath.lowercased()
+            if seenLocal[localKey] != nil {
+                throw SyncSettingsValidationError.duplicateLocalRoot(item.root.localDir)
+            }
+            seenLocal[localKey] = item.root
+
+            let remoteKey = item.root.remoteFolder.replacingOccurrences(of: ":", with: "-").lowercased()
+            if seenRemote[remoteKey] != nil {
+                throw SyncSettingsValidationError.duplicateRemoteFolder(item.root.remoteFolder)
+            }
+            seenRemote[remoteKey] = item.root
+        }
+
+        for leftIndex in expanded.indices {
+            for rightIndex in expanded.indices where rightIndex > leftIndex {
+                let left = expanded[leftIndex]
+                let right = expanded[rightIndex]
+                if isPath(left.localPath, insideOrEqualTo: right.localPath)
+                    || isPath(right.localPath, insideOrEqualTo: left.localPath) {
+                    throw SyncSettingsValidationError.nestedLocalRoots(left.root.localDir, right.root.localDir)
+                }
+            }
+        }
+    }
+
+    private static func canonicalLocalPath(_ value: String) -> String {
+        let expanded = NSString(string: value).expandingTildeInPath
+        return NSString(string: expanded).standardizingPath
+    }
+
+    private static func isPath(_ child: String, insideOrEqualTo parent: String) -> Bool {
+        if child == parent { return true }
+        let normalizedParent = parent.hasSuffix("/") ? parent : parent + "/"
+        return child.hasPrefix(normalizedParent)
     }
 
     private func handleProcessLine(_ line: String) {
+        let event = decodeSyncEvent(from: line)
         eventReducer.applyLine(line, state: &reducerState)
+        if event?.type == "auth_expired" {
+            handleAuthorizationExpired(message: event?.error)
+            return
+        }
+        syncPublishedState()
+    }
+
+    private func decodeSyncEvent(from line: String) -> SyncEvent? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(SyncEvent.self, from: data)
+    }
+
+    private func handleAuthorizationExpired(message: String?) {
+        let displayMessage = message?.isEmpty == false ? message! : "登录已失效，请重新授权"
+        authorizationExpiredMessage = displayMessage
+        isAuthorized = false
+        reducerState.userName = ""
+        reducerState.usedSpace = ""
+        reducerState.totalSpace = ""
+        eventReducer.clearAuthorizationFailures(state: &reducerState)
+        reducerState.statusMessage = displayMessage
+
+        if runtimeMode.isWatching {
+            shouldRestartWatchAfterAuthorization = true
+            userStoppedCommands.insert(.watch)
+            processRunner.terminate(command: .watch)
+        }
+        if runtimeMode.isSyncing {
+            userStoppedCommands.insert(.sync)
+            processRunner.terminate(command: .sync)
+        }
+
+        runtimeMode = .idle
+        runtimeErrorMessage = nil
         syncPublishedState()
     }
 
@@ -289,6 +449,15 @@ final class SyncManager: ObservableObject {
 
         let wasStoppedByUser = userStoppedCommands.contains(command)
         userStoppedCommands.remove(command)
+
+        if let expiredMessage = authorizationExpiredMessage, command == .sync || command == .watch {
+            authorizationExpiredMessage = nil
+            runtimeMode = .idle
+            runtimeErrorMessage = nil
+            reducerState.statusMessage = expiredMessage
+            syncPublishedState()
+            return
+        }
 
         if let launchError = exit.launchError {
             applyRuntimeError("启动同步引擎失败：\(launchError)")
@@ -327,13 +496,31 @@ final class SyncManager: ObservableObject {
             reducerState.statusMessage = transition.statusMessage
             syncPublishedState()
 
+            if wasStoppedByUser && shouldRestartWatchAfterAuthorization {
+                shouldRestartWatchAfterAuthorization = false
+                runtimeMode = .idle
+                runtimeErrorMessage = nil
+                reducerState.statusMessage = "授权已更新，正在重启监听..."
+                syncPublishedState()
+                startWatch()
+                return
+            }
+
             if let retryDelay = transition.retryDelay, case .watching(let nextRetryCount) = transition.mode {
                 try? await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
+                if userStoppedCommands.contains(.watch) {
+                    userStoppedCommands.remove(.watch)
+                    runtimeMode = .idle
+                    runtimeErrorMessage = nil
+                    reducerState.statusMessage = "监听已停止"
+                    syncPublishedState()
+                    return
+                }
                 guard runtimeMode == .watching(retryCount: nextRetryCount) else { return }
                 launchWatch(retryCount: nextRetryCount)
             }
 
-        case .auth, .info:
+        case .auth, .authURL, .exchange, .info:
             break
         }
     }
@@ -343,6 +530,15 @@ final class SyncManager: ObservableObject {
         runtimeErrorMessage = message
         eventReducer.applyRuntimeError(message, state: &reducerState)
         syncPublishedState()
+    }
+
+    private func restartWatchAfterAuthorization() {
+        guard runtimeMode.isWatching else { return }
+        shouldRestartWatchAfterAuthorization = true
+        userStoppedCommands.insert(.watch)
+        reducerState.statusMessage = "授权已更新，正在重启监听..."
+        syncPublishedState()
+        processRunner.terminate(command: .watch)
     }
 
     private func syncPublishedState() {
@@ -363,8 +559,35 @@ final class SyncManager: ObservableObject {
         logs = reducerState.logs
     }
 
-    private func appleScriptEscaped(_ value: String) -> String {
-        value.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+}
+
+enum SyncAuthorizationError: LocalizedError {
+    case runtimeNotReady
+    case invalidAuthorizeURL(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .runtimeNotReady:
+            return "同步引擎尚未就绪，请稍后重试。"
+        case .invalidAuthorizeURL(let value):
+            return "授权链接无效：\(value)"
+        }
+    }
+}
+
+enum SyncSettingsValidationError: LocalizedError {
+    case duplicateLocalRoot(String)
+    case nestedLocalRoots(String, String)
+    case duplicateRemoteFolder(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .duplicateLocalRoot(let path):
+            return "同步目录重复：\(path)"
+        case .nestedLocalRoots(let left, let right):
+            return "同步目录不能互相嵌套：\(left) 和 \(right)"
+        case .duplicateRemoteFolder(let folder):
+            return "云盘目录重复：\(folder)"
+        }
     }
 }

@@ -5,8 +5,10 @@
 dist/
 
 HuaweiDrive/Resources/scripts/node_modules/
+HuaweiDrive/Resources/scripts/credentials.json
 HuaweiDrive/Resources/scripts/.hw-drive.db
 HuaweiDrive/Resources/scripts/.hw-drive.db-*
+HuaweiDrive/Resources/scripts/.hw-drive-state.json
 
 *.swp
 *.swo

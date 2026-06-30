@@ -1,18 +1,26 @@
 # 华为云盘
 
-当前版本：`1.2.0`
+当前版本：`1.2.8`
 
 一个基于 SwiftUI + Node.js 的 macOS 菜单栏工具，用来把本地目录同步到华为云盘。
 
 这不是华为官方产品，仅为个人/社区项目。
 
+底层华为云盘同步逻辑参考/改造自开源项目：
+
+- Gitee: https://gitee.com/sunshinewithmoonlight/huaweicloud
+- GitHub 上游同源项目: https://github.com/ccdarkness/huaweicloud
+
 ## 功能
 
 - 菜单栏常驻，支持手动同步和持续监听
+- 支持登录时自动打开应用
 - 本地为准的单向同步
+- 支持配置多个本地目录分别上传到不同云盘目录
 - 自动创建远端目录结构
 - 文件变更自动上传
-- 本地删除会同步删除云端对应文件
+- 应用内完成华为账号授权，不需要打开终端
+- 默认安全模式下，本地删除不会删除云端文件
 - 日志面板、失败提示、错误重试
 - 针对华为云接口对 `:` 文件名的兼容处理
 
@@ -27,13 +35,15 @@
 2. 解压后把 `华为云盘.app` 放到“应用程序”
 3. 首次打开时如果 macOS 提示来源不明，请右键应用并选择“打开”
 4. 在应用内完成华为账号授权
-5. 默认同步本地 `~/Desktop` 到云端 `Desktop`
+5. 默认同步本地 `~/Desktop` 到云端 `Desktop`，可在设置里添加更多同步目录
 
 ## 同步逻辑
 
 - 当前是“本地为准”
 - 本地新增/修改会上传到云端
-- 本地删除会同步删除云端
+- 每个同步目录可设置自己的云盘目标目录
+- 默认开启“安全模式”：本地删除不会删除云端文件
+- 关闭安全模式后，本地删除会同步删除云端
 - 重命名会优先尝试在云端执行重命名
 - 隐藏文件和忽略名单里的文件不会参与同步
 
@@ -44,6 +54,26 @@
 swift test
 node --test HuaweiDrive/Resources/scripts/test/*.test.js
 ./scripts/package_app.sh
+```
+
+OAuth `clientSecret` 不提交到源码。运行授权前请二选一配置：
+
+- 设置环境变量 `HUAWEI_DRIVE_CLIENT_SECRET`
+- 在应用运行目录创建 `credentials.json`，例如 `~/Library/Application Support/HuaweiDrive/credentials.json`
+
+```json
+{
+  "clientSecret": "your-client-secret"
+}
+```
+
+同步引擎的本地状态存储使用纯 JS JSON 文件，不需要 `node-gyp`、Xcode Command Line Tools 或 native SQLite 编译。
+
+命令行也支持维护多个同步目录：
+
+```bash
+node hw-drive.js config --add-root ~/Documents Documents
+node hw-drive.js config --remove-root 2
 ```
 
 打包脚本会生成并安装：
@@ -82,7 +112,7 @@ node --test HuaweiDrive/Resources/scripts/test/*.test.js
 
 - 当前发布包为 ad-hoc 签名，没有 notarization
 - 同步引擎依赖华为云盘开放接口的可用性
-- 默认行为是镜像同步，不适合作为“只备份不删除”的云端存档工具
+- 关闭安全模式后是镜像同步，不适合作为“只备份不删除”的云端存档工具
 
 ## License
 

@@ -1,47 +1,49 @@
-// 本地数据库 - 跟踪已上传文件状态
-import Database from 'better-sqlite3';
-import path from 'path';
-import fs from 'fs';
+// Local state store - tracks uploaded files without native dependencies.
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { normalizeMtimeMs } from './runtime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, '..', '.hw-drive.db');
+const STATE_PATH = path.join(__dirname, '..', '.hw-drive-state.json');
 
-let db;
+let state;
 
-export function initDB() {
-  db = new Database(DB_PATH);
-  db.pragma('journal_mode = WAL');
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS files (
-      local_path TEXT PRIMARY KEY,
-      remote_id TEXT,
-      remote_parent TEXT,
-      file_name TEXT,
-      size INTEGER,
-      sha256 TEXT,
-      mtime_ms INTEGER,
-      synced_at INTEGER,
-      is_dir INTEGER DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS remote_cache (
-      remote_id TEXT PRIMARY KEY,
-      file_name TEXT,
-      parent_id TEXT,
-      mime_type TEXT,
-      size INTEGER,
-      sha256 TEXT,
-      edited_time TEXT,
-      is_dir INTEGER DEFAULT 0
-    );
-  `);
-  return db;
+function emptyState() {
+  return { files: {}, remote_cache: {} };
 }
 
-export function getDB() { return db; }
+function ensureState() {
+  if (!state) initDB();
+  return state;
+}
+
+function persist() {
+  const current = ensureState();
+  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
+  const tempPath = `${STATE_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(current, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tempPath, STATE_PATH);
+  try { fs.chmodSync(STATE_PATH, 0o600); } catch {}
+}
+
+export function initDB() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+    state = {
+      files: parsed && typeof parsed.files === 'object' && parsed.files ? parsed.files : {},
+      remote_cache: parsed && typeof parsed.remote_cache === 'object' && parsed.remote_cache ? parsed.remote_cache : {},
+    };
+  } catch {
+    state = emptyState();
+    persist();
+  }
+  return state;
+}
+
+export function getDB() { return ensureState(); }
 
 export function sha256(filePath) {
   return new Promise((resolve, reject) => {
@@ -54,55 +56,78 @@ export function sha256(filePath) {
 }
 
 export function upsertFile(localPath, remoteId, remoteParent, fileName, size, hash, mtimeMs, isDir = false) {
-  db.prepare(`INSERT OR REPLACE INTO files (local_path, remote_id, remote_parent, file_name, size, sha256, mtime_ms, synced_at, is_dir)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-    localPath,
-    remoteId,
-    remoteParent,
-    fileName,
+  const current = ensureState();
+  current.files[localPath] = {
+    local_path: localPath,
+    remote_id: remoteId,
+    remote_parent: remoteParent,
+    file_name: fileName,
     size,
-    hash,
-    normalizeMtimeMs(mtimeMs),
-    Date.now(),
-    isDir ? 1 : 0
-  );
+    sha256: hash,
+    mtime_ms: normalizeMtimeMs(mtimeMs),
+    synced_at: Date.now(),
+    is_dir: isDir ? 1 : 0,
+  };
+  persist();
 }
 
 export function getFile(localPath) {
-  return db.prepare('SELECT * FROM files WHERE local_path = ?').get(localPath);
+  return ensureState().files[localPath];
+}
+
+export function getFileByRemoteId(remoteId) {
+  return Object.values(ensureState().files).find(file => file.remote_id === remoteId);
 }
 
 export function removeFile(localPath) {
-  db.prepare('DELETE FROM files WHERE local_path = ?').run(localPath);
+  const current = ensureState();
+  delete current.files[localPath];
+  persist();
+}
+
+export function removeFilesUnder(localDir) {
+  const current = ensureState();
+  const normalized = path.resolve(localDir);
+  for (const localPath of Object.keys(current.files)) {
+    const relative = path.relative(normalized, path.resolve(localPath));
+    if (relative === '' || (!!relative && !relative.startsWith('..') && !path.isAbsolute(relative))) {
+      delete current.files[localPath];
+    }
+  }
+  persist();
 }
 
 export function allFiles() {
-  return db.prepare('SELECT * FROM files').all();
+  return Object.values(ensureState().files);
 }
 
-// 远程文件缓存
 export function cacheRemoteFiles(files) {
-  const insert = db.prepare(`INSERT OR REPLACE INTO remote_cache 
-    (remote_id, file_name, parent_id, mime_type, size, sha256, edited_time, is_dir)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-  const tx = db.transaction(list => {
-    db.exec('DELETE FROM remote_cache');
-    for (const f of list) {
-      insert.run(f.id, f.fileName, (f.parentFolder || [])[0] || 'root', f.mimeType,
-        f.size || 0, f.sha256 || '', f.editedTime || '', f.mimeType === 'application/vnd.huawei-apps.folder' ? 1 : 0);
-    }
-  });
-  tx(files);
+  const current = ensureState();
+  current.remote_cache = {};
+  for (const f of files) {
+    current.remote_cache[f.id] = {
+      remote_id: f.id,
+      file_name: f.fileName,
+      parent_id: (f.parentFolder || [])[0] || 'root',
+      mime_type: f.mimeType,
+      size: f.size || 0,
+      sha256: f.sha256 || '',
+      edited_time: f.editedTime || '',
+      is_dir: f.mimeType === 'application/vnd.huawei-apps.folder' ? 1 : 0,
+    };
+  }
+  persist();
 }
 
 export function getRemoteFile(remoteId) {
-  return db.prepare('SELECT * FROM remote_cache WHERE remote_id = ?').get(remoteId);
+  return ensureState().remote_cache[remoteId];
 }
 
 export function listRemoteDir(parentId) {
-  return db.prepare('SELECT * FROM remote_cache WHERE parent_id = ?').all(parentId);
+  return Object.values(ensureState().remote_cache).filter(file => file.parent_id === parentId);
 }
 
 export function findRemoteByName(name, parentId) {
-  return db.prepare('SELECT * FROM remote_cache WHERE file_name = ? AND parent_id = ?').get(name, parentId);
+  return Object.values(ensureState().remote_cache)
+    .find(file => file.file_name === name && file.parent_id === parentId);
 }

@@ -1,6 +1,7 @@
 import Foundation
 
 enum SyncRuntimeMode: Equatable {
+    case preparing
     case idle
     case syncing
     case watching(retryCount: Int)
@@ -22,6 +23,11 @@ enum SyncRuntimeMode: Equatable {
 
     var isSyncing: Bool {
         if case .syncing = self { return true }
+        return false
+    }
+
+    var isPreparing: Bool {
+        if case .preparing = self { return true }
         return false
     }
 

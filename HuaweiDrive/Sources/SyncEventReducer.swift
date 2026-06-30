@@ -21,6 +21,7 @@ struct SyncEventReducer {
         fileprivate var fileSent: [String: Int64] = [:]
         fileprivate var fileTotal: [String: Int64] = [:]
         fileprivate var uploadingIndex: [String: Int] = [:]
+        fileprivate var failedPaths: Set<String> = []
     }
 
     func resetForNewRun(state: inout State, statusMessage: String) {
@@ -37,10 +38,31 @@ struct SyncEventReducer {
         state.fileSent.removeAll()
         state.fileTotal.removeAll()
         state.uploadingIndex.removeAll()
+        state.failedPaths.removeAll()
     }
 
     func clearLogs(state: inout State) {
         state.logs.removeAll()
+    }
+
+    func clearAuthorizationFailures(state: inout State) {
+        let failedAuthPaths = Set(
+            state.items
+                .filter { $0.status == .failed && isAuthorizationError($0.errorMessage) }
+                .map(\.relativePath)
+        )
+        guard !failedAuthPaths.isEmpty || state.logs.contains(where: { isAuthorizationError($0.message) }) else {
+            return
+        }
+
+        state.items.removeAll { item in
+            item.status == .failed && failedAuthPaths.contains(item.relativePath)
+        }
+        state.failedPaths.subtract(failedAuthPaths)
+        state.failedFiles = max(0, state.failedFiles - failedAuthPaths.count)
+        state.logs.removeAll { log in
+            isAuthorizationError(log.message) || (log.path.map { failedAuthPaths.contains($0) } ?? false)
+        }
     }
 
     func applyInfoOutput(_ output: String, state: inout State) {
@@ -107,19 +129,23 @@ struct SyncEventReducer {
     private func apply(_ event: SyncEvent, state: inout State) {
         let logMessage: String
         let isError: Bool
+        let displayPath = displayPath(for: event)
 
         switch event.type {
         case "upload_start":
-            logMessage = "开始上传: \(event.name ?? event.path ?? "")"
+            logMessage = "开始上传: \(displayPath)"
             isError = false
         case "upload_done":
-            logMessage = "上传完成: \(event.name ?? "") (\(event.elapsed ?? "")s)"
+            logMessage = "上传完成: \(displayPath) (\(event.elapsed ?? "")s)"
             isError = false
         case "upload_fail":
-            logMessage = "上传失败: \(event.name ?? "") — \(event.error ?? "未知")"
+            logMessage = "上传失败: \(displayPath) — \(event.error ?? "未知")"
+            isError = true
+        case "auth_expired":
+            logMessage = "登录已失效: \(event.error ?? "请重新授权")"
             isError = true
         case "skip":
-            logMessage = "跳过: \(event.name ?? "") (\(event.detail ?? event.reason ?? ""))"
+            logMessage = "跳过: \(displayPath) (\(event.detail ?? event.reason ?? ""))"
             isError = false
         case "mkdir":
             logMessage = "创建文件夹: \(event.path ?? "")"
@@ -147,8 +173,11 @@ struct SyncEventReducer {
             isError = false
         }
 
-        if !logMessage.isEmpty && event.type != "upload_progress" && event.type != "download_progress" {
-            appendLog(LogEntry(time: Date(), type: event.type, message: logMessage, isError: isError), to: &state)
+        if !logMessage.isEmpty
+            && event.type != "upload_progress"
+            && event.type != "download_progress"
+            && event.type != "auth_expired" {
+            appendLog(LogEntry(time: Date(), type: event.type, message: logMessage, isError: isError, path: event.path), to: &state)
         }
 
         switch event.type {
@@ -214,15 +243,21 @@ struct SyncEventReducer {
             }
 
         case "upload_done":
-            guard let path = event.path,
-                  let index = state.uploadingIndex[path],
-                  index < state.items.count else { return }
+            guard let path = event.path else { return }
+            let itemIndex = state.uploadingIndex[path] ?? state.items.firstIndex { $0.relativePath == path }
+            let wasUploaded = itemIndex.map { state.items[$0].status == .uploaded } ?? false
 
-            state.items[index].status = .uploaded
-            state.items[index].progress = 1.0
-            state.uploadedFiles += 1
+            if let index = itemIndex, index < state.items.count {
+                state.items[index].status = .uploaded
+                state.items[index].progress = 1.0
+                state.items[index].errorMessage = ""
+            }
+            if !wasUploaded {
+                state.uploadedFiles += 1
+            }
             state.fileSent[path] = state.fileTotal[path] ?? state.fileSent[path] ?? 0
             state.uploadingIndex.removeValue(forKey: path)
+            resolveFailedPath(path, state: &state)
             state.currentSpeedStr = ""
 
         case "upload_fail":
@@ -231,19 +266,34 @@ struct SyncEventReducer {
                 state.items[index].status = .failed
                 state.items[index].errorMessage = event.error ?? "未知错误"
             }
-            state.failedFiles += 1
+            if state.failedPaths.insert(path).inserted {
+                state.failedFiles += 1
+            }
             state.uploadingIndex.removeValue(forKey: path)
             state.statusMessage = "上传失败: \(event.name ?? path)"
+
+        case "auth_expired":
+            clearAuthorizationFailures(state: &state)
+            state.currentSpeedStr = ""
+            state.statusMessage = event.error ?? "登录已失效，请重新授权"
+            appendLog(
+                LogEntry(time: Date(), type: event.type, message: logMessage, isError: true),
+                to: &state
+            )
 
         case "skip":
             state.skippedFiles += 1
             guard let path = event.path, let name = event.name else { return }
-            if let index = state.uploadingIndex[path], index < state.items.count {
+            let itemIndex = state.uploadingIndex[path] ?? state.items.firstIndex { $0.relativePath == path }
+            if let index = itemIndex, index < state.items.count {
                 state.items[index].status = .skipped
                 state.items[index].progress = 1.0
                 state.items[index].reason = event.detail ?? "已跳过"
+                state.items[index].errorMessage = ""
                 state.uploadingIndex.removeValue(forKey: path)
-                state.totalFiles = max(0, state.totalFiles - 1)
+                if state.fileTotal[path] != nil {
+                    state.totalFiles = max(0, state.totalFiles - 1)
+                }
             } else {
                 state.items.append(
                     SyncItem(
@@ -258,6 +308,9 @@ struct SyncEventReducer {
                         timestamp: Date()
                     )
                 )
+            }
+            if event.reason == "cloud_current" {
+                resolveFailedPath(path, state: &state)
             }
 
         case "mkdir":
@@ -301,10 +354,32 @@ struct SyncEventReducer {
     }
 
     private func appendLog(_ entry: LogEntry, to state: inout State) {
+        if entry.type == "upload_fail", let path = entry.path {
+            state.logs.removeAll { $0.type == "upload_fail" && $0.path == path }
+        }
         state.logs.insert(entry, at: 0)
         if state.logs.count > 2_000 {
             state.logs.removeLast(500)
         }
+    }
+
+    private func resolveFailedPath(_ path: String, state: inout State) {
+        if state.failedPaths.remove(path) != nil {
+            state.failedFiles = max(0, state.failedFiles - 1)
+        }
+        state.logs.removeAll { $0.type == "upload_fail" && $0.path == path }
+    }
+
+    private func displayPath(for event: SyncEvent) -> String {
+        if let path = event.path, !path.isEmpty { return path }
+        if let name = event.name, !name.isEmpty { return name }
+        return ""
+    }
+
+    private func isAuthorizationError(_ message: String) -> Bool {
+        message.contains("登录已过期")
+            || message.contains("请重新授权")
+            || message.contains("HTTP 401")
     }
 
     private func formatBytes(_ bytes: Int64) -> String {

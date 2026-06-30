@@ -38,7 +38,12 @@ struct MenuBarView: View {
 
             Divider()
 
-            if sync.hasRuntimeError {
+            if sync.isPreparing {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在初始化同步引擎...")
+                    .font(.caption)
+            } else if sync.hasRuntimeError {
                 Button("重试初始化") { sync.retrySetup() }
             } else if sync.isAuthorized {
                 if sync.isSyncing {
@@ -50,7 +55,11 @@ struct MenuBarView: View {
                     Button("开始监听") { sync.startWatch() }
                 }
             } else {
-                Button("授权登录") { sync.openAuthInTerminal() }
+                Button("授权登录") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                    sync.beginAuthorization()
+                }
                 Button("刷新状态") { sync.checkAuth() }
             }
 
@@ -79,6 +88,7 @@ struct MenuBarView: View {
     }
 
     private var statusIcon: String {
+        if sync.isPreparing { return "clock.arrow.circlepath" }
         if sync.hasRuntimeError { return "exclamationmark.triangle.fill" }
         if sync.isSyncing { return "arrow.triangle.2.circlepath" }
         if sync.isWatching { return "arrow.triangle.2.circlepath.circle" }

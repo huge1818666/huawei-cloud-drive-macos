@@ -2,6 +2,8 @@ import Foundation
 
 enum ScriptCommand: String, Hashable {
     case auth
+    case authURL = "auth-url"
+    case exchange
     case info
     case sync
     case watch
@@ -13,7 +15,7 @@ struct ScriptProcessExit: Equatable {
     let launchError: String?
 }
 
-protocol ScriptProcessRunning: AnyObject {
+protocol ScriptProcessRunning: AnyObject, Sendable {
     func installProductionDependencies(in directoryURL: URL) throws
     func runOutput(args: [String], scriptDirectoryURL: URL, scriptPathURL: URL) async throws -> String
     func runStreaming(
@@ -27,20 +29,28 @@ protocol ScriptProcessRunning: AnyObject {
     func shellCommand(args: [String], scriptDirectoryURL: URL, scriptPathURL: URL) -> String
 }
 
+// The runner is shared across main/background tasks. Mutable process tracking is
+// guarded by processLock; the remaining stored properties are immutable after init.
 final class ScriptProcessRunner: ScriptProcessRunning, @unchecked Sendable {
     enum RunnerError: LocalizedError {
         case installFailed(code: Int32, output: String)
         case processLaunchFailed(String)
+        case processFailed(code: Int32, output: String)
 
         var errorDescription: String? {
             switch self {
             case .installFailed(let code, let output):
                 if output.isEmpty {
-                    return "npm install --production 失败（退出码 \(code)）。"
+                    return "npm install --omit=dev 失败（退出码 \(code)）。"
                 }
-                return "npm install --production 失败（退出码 \(code)）：\(output)"
+                return "npm install --omit=dev 失败（退出码 \(code)）：\(output)"
             case .processLaunchFailed(let message):
                 return "无法启动脚本进程：\(message)"
+            case .processFailed(let code, let output):
+                if output.isEmpty {
+                    return "脚本进程失败（退出码 \(code)）。"
+                }
+                return "脚本进程失败（退出码 \(code)）：\(output)"
             }
         }
     }
@@ -61,7 +71,7 @@ final class ScriptProcessRunner: ScriptProcessRunning, @unchecked Sendable {
     }
 
     func installProductionDependencies(in directoryURL: URL) throws {
-        let invocation = npmInvocation(arguments: ["install", "--production"])
+        let invocation = npmInvocation(arguments: ["install", "--omit=dev"])
         let process = Process()
         let pipe = Pipe()
 
@@ -72,18 +82,9 @@ final class ScriptProcessRunner: ScriptProcessRunning, @unchecked Sendable {
         process.standardError = pipe
         process.environment = mergedEnvironment()
 
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            throw RunnerError.processLaunchFailed(error.localizedDescription)
-        }
-
-        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        guard process.terminationStatus == 0 else {
-            throw RunnerError.installFailed(code: process.terminationStatus, output: output)
+        let result = try runProcessAndCaptureOutput(process, pipe: pipe)
+        guard result.exitCode == 0 else {
+            throw RunnerError.installFailed(code: result.exitCode, output: result.output)
         }
     }
 
@@ -103,12 +104,13 @@ final class ScriptProcessRunner: ScriptProcessRunning, @unchecked Sendable {
                 process.environment = self.mergedEnvironment()
 
                 do {
-                    try process.run()
-                    process.waitUntilExit()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    continuation.resume(returning: String(data: data, encoding: .utf8) ?? "")
+                    let result = try self.runProcessAndCaptureOutput(process, pipe: pipe)
+                    guard result.exitCode == 0 else {
+                        throw RunnerError.processFailed(code: result.exitCode, output: result.output)
+                    }
+                    continuation.resume(returning: result.output)
                 } catch {
-                    continuation.resume(throwing: RunnerError.processLaunchFailed(error.localizedDescription))
+                    continuation.resume(throwing: error)
                 }
             }
         }
@@ -137,29 +139,45 @@ final class ScriptProcessRunner: ScriptProcessRunning, @unchecked Sendable {
 
                 let handle = pipe.fileHandleForReading
                 var buffer = Data()
+                let bufferLock = NSLock()
 
-                func flushBuffer(isFinal: Bool = false) {
+                func extractLines(appending data: Data = Data(), isFinal: Bool = false) -> [String] {
+                    bufferLock.lock()
+                    defer { bufferLock.unlock() }
+
+                    if !data.isEmpty {
+                        buffer.append(data)
+                    }
+
+                    var lines: [String] = []
                     while let range = buffer.range(of: Data([0x0A])) {
                         let lineData = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
                         buffer.removeSubrange(buffer.startIndex...range.lowerBound)
                         if let line = String(data: lineData, encoding: .utf8) {
-                            onLine(line)
+                            lines.append(line)
                         }
                     }
 
                     if isFinal, !buffer.isEmpty {
                         if let line = String(data: buffer, encoding: .utf8) {
-                            onLine(line)
+                            lines.append(line)
                         }
                         buffer.removeAll(keepingCapacity: false)
+                    }
+
+                    return lines
+                }
+
+                func emitLines(_ lines: [String]) {
+                    for line in lines {
+                        onLine(line)
                     }
                 }
 
                 handle.readabilityHandler = { fileHandle in
                     let data = fileHandle.availableData
                     guard !data.isEmpty else { return }
-                    buffer.append(data)
-                    flushBuffer()
+                    emitLines(extractLines(appending: data))
                 }
 
                 self.setProcess(process, for: command)
@@ -167,8 +185,9 @@ final class ScriptProcessRunner: ScriptProcessRunning, @unchecked Sendable {
                 do {
                     try process.run()
                     process.waitUntilExit()
-                    flushBuffer(isFinal: true)
                     handle.readabilityHandler = nil
+                    let remainingData = handle.readDataToEndOfFile()
+                    emitLines(extractLines(appending: remainingData, isFinal: true))
                     self.clearProcess(for: command, matching: process)
                     continuation.resume(
                         returning: ScriptProcessExit(
@@ -222,23 +241,116 @@ final class ScriptProcessRunner: ScriptProcessRunning, @unchecked Sendable {
     }
 
     private func preferredExecutablePath(named name: String) -> String? {
-        let candidates = [
-            "/opt/homebrew/bin/\(name)",
-            "/usr/local/bin/\(name)"
-        ]
-
-        return candidates.first(where: { fileManager.fileExists(atPath: $0) })
+        candidateExecutableDirectories()
+            .map { URL(fileURLWithPath: $0).appendingPathComponent(name).path }
+            .first(where: { fileManager.isExecutableFile(atPath: $0) })
     }
 
     private func mergedEnvironment() -> [String: String] {
         var merged = environment
-        let preferredPath = "/opt/homebrew/bin:/usr/local/bin"
+        let preferredPath = candidateExecutableDirectories().joined(separator: ":")
         if let currentPath = merged["PATH"], !currentPath.isEmpty {
             merged["PATH"] = "\(preferredPath):\(currentPath)"
         } else {
             merged["PATH"] = preferredPath
         }
         return merged
+    }
+
+    private func candidateExecutableDirectories() -> [String] {
+        let home = fileManager.homeDirectoryForCurrentUser.path
+        var directories = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(home)/.volta/bin",
+            "\(home)/.asdf/shims",
+            "\(home)/Library/pnpm",
+            "/usr/bin",
+        ]
+
+        for root in [
+            "\(home)/.nvm/versions/node",
+            "\(home)/.fnm/node-versions",
+            "\(home)/.local/share/fnm/node-versions",
+        ] {
+            directories.append(contentsOf: nodeVersionDirectories(under: root))
+        }
+
+        var seen = Set<String>()
+        return directories.filter { directory in
+            guard !seen.contains(directory) else { return false }
+            seen.insert(directory)
+            var isDirectory: ObjCBool = false
+            return fileManager.fileExists(atPath: directory, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+    }
+
+    private func nodeVersionDirectories(under root: String) -> [String] {
+        guard let versions = try? fileManager.contentsOfDirectory(atPath: root) else { return [] }
+        return versions
+            .sorted(by: isNodeVersionNewer)
+            .flatMap { version -> [String] in
+                [
+                    "\(root)/\(version)/bin",
+                    "\(root)/\(version)/installation/bin",
+                ]
+            }
+    }
+
+    private func isNodeVersionNewer(_ lhs: String, than rhs: String) -> Bool {
+        let left = nodeVersionComponents(lhs)
+        let right = nodeVersionComponents(rhs)
+        for index in 0..<max(left.count, right.count) {
+            let leftValue = index < left.count ? left[index] : 0
+            let rightValue = index < right.count ? right[index] : 0
+            if leftValue != rightValue {
+                return leftValue > rightValue
+            }
+        }
+        return lhs > rhs
+    }
+
+    private func nodeVersionComponents(_ value: String) -> [Int] {
+        value
+            .trimmingCharacters(in: CharacterSet(charactersIn: "v"))
+            .split(separator: ".")
+            .map { Int($0) ?? 0 }
+    }
+
+    private func runProcessAndCaptureOutput(_ process: Process, pipe: Pipe) throws -> (exitCode: Int32, output: String) {
+        let outputLock = NSLock()
+        var outputData = Data()
+        let handle = pipe.fileHandleForReading
+
+        func append(_ data: Data) {
+            guard !data.isEmpty else { return }
+            outputLock.lock()
+            outputData.append(data)
+            outputLock.unlock()
+        }
+
+        handle.readabilityHandler = { fileHandle in
+            append(fileHandle.availableData)
+        }
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            handle.readabilityHandler = nil
+            throw RunnerError.processLaunchFailed(error.localizedDescription)
+        }
+
+        handle.readabilityHandler = nil
+        append(handle.readDataToEndOfFile())
+
+        outputLock.lock()
+        let data = outputData
+        outputLock.unlock()
+
+        let output = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (process.terminationStatus, output)
     }
 
     private func shellQuoted(_ value: String) -> String {

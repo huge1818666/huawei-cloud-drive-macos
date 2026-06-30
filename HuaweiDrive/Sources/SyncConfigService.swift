@@ -20,7 +20,9 @@ enum SyncConfigServiceError: LocalizedError {
     }
 }
 
-final class SyncConfigService {
+// SyncConfigService is used from background setup tasks, but it keeps no mutable
+// shared state after initialization; file operations are scoped to each method call.
+final class SyncConfigService: @unchecked Sendable {
     private let fileManager: FileManager
     private let bundle: Bundle
 
@@ -118,10 +120,7 @@ final class SyncConfigService {
         let data = try Data(contentsOf: configURL)
         do {
             let decoded = try JSONDecoder().decode(SyncConfiguration.self, from: data)
-            return SyncConfiguration(
-                localDir: decoded.localDir.isEmpty ? SyncConfiguration.default.localDir : decoded.localDir,
-                remoteFolder: decoded.remoteFolder.isEmpty ? SyncConfiguration.default.remoteFolder : decoded.remoteFolder
-            )
+            return SyncConfiguration(syncRoots: decoded.syncRoots, safeMode: decoded.safeMode)
         } catch {
             throw SyncConfigServiceError.invalidConfiguration(error.localizedDescription)
         }
@@ -138,9 +137,18 @@ final class SyncConfigService {
     }
 
     private func isRuntimeReady(markerURL: URL, expectedVersion: String) -> Bool {
+        let requiredPaths = [
+            scriptPathURL,
+            scriptDirectoryURL.appendingPathComponent("package.json", isDirectory: false),
+            scriptDirectoryURL.appendingPathComponent("package-lock.json", isDirectory: false),
+            scriptDirectoryURL.appendingPathComponent("lib/api.js", isDirectory: false),
+            scriptDirectoryURL.appendingPathComponent("lib/sync-engine.js", isDirectory: false),
+            scriptDirectoryURL.appendingPathComponent("lib/runtime.js", isDirectory: false),
+            scriptDirectoryURL.appendingPathComponent("node_modules/chokidar", isDirectory: true),
+        ]
+
         guard fileManager.fileExists(atPath: markerURL.path),
-              fileManager.fileExists(atPath: scriptPathURL.path),
-              fileManager.fileExists(atPath: scriptDirectoryURL.appendingPathComponent("lib", isDirectory: true).path),
+              requiredPaths.allSatisfy({ fileManager.fileExists(atPath: $0.path) }),
               let installedVersion = try? String(contentsOf: markerURL, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines),
               installedVersion == expectedVersion else {

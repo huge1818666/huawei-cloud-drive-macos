@@ -4,9 +4,9 @@ This repository uses a simple Git + semantic versioning workflow.
 
 ## Version Source of Truth
 
-- Repository version: [`VERSION`](/Users/huge/Projects/HuaweiDriveApp/VERSION)
-- App version: [`Info.plist`](/Users/huge/Projects/HuaweiDriveApp/Info.plist)
-- Script/runtime version: [`HuaweiDrive/Resources/scripts/package.json`](/Users/huge/Projects/HuaweiDriveApp/HuaweiDrive/Resources/scripts/package.json)
+- Repository version: [`VERSION`](../VERSION)
+- App version: [`Info.plist`](../Info.plist)
+- Script/runtime version: [`HuaweiDrive/Resources/scripts/package.json`](../HuaweiDrive/Resources/scripts/package.json)
 
 Keep these versions aligned. Use the provided bump script instead of editing them manually.
 
@@ -18,7 +18,7 @@ Keep these versions aligned. Use the provided bump script instead of editing the
    ./scripts/bump_version.sh 1.2.1
    ```
 
-2. Update [`CHANGELOG.md`](/Users/huge/Projects/HuaweiDriveApp/CHANGELOG.md)
+2. Update [`CHANGELOG.md`](../CHANGELOG.md)
 
 3. Run verification:
 
@@ -57,22 +57,18 @@ Keep these versions aligned. Use the provided bump script instead of editing the
 
 ## Rollback
 
-### Roll back code to a prior release
-
-```bash
-git checkout v1.2.0
-```
-
 ### Roll back current branch by revert
 
 ```bash
 git revert <commit>
 ```
 
-### Rebuild an older app version
+### Rebuild an older app version without changing the current worktree
 
 ```bash
-git checkout v1.2.0
+mkdir -p /tmp/HuaweiDrive-v1.2.0
+git archive v1.2.0 | tar -x -C /tmp/HuaweiDrive-v1.2.0
+cd /tmp/HuaweiDrive-v1.2.0
 ./scripts/package_app.sh
 ```
 
@@ -82,9 +78,26 @@ git checkout v1.2.0
 - Prefer one logical change per commit.
 - Create a tag for every release version that is shipped to users.
 - Update `CHANGELOG.md` before creating a release tag.
+- Keep safe mode enabled by default unless the release intentionally changes deletion behavior.
 
 ## GitHub Publishing Notes
 
 - Keep README installation steps synchronized with the latest release process.
 - Publish macOS app bundles as zipped artifacts, not raw `.app` folders.
 - If OAuth credentials or API configuration become sensitive, externalize them before public release.
+
+## OAuth Credentials
+
+Do not commit OAuth secrets. Provide the client secret via `HUAWEI_DRIVE_CLIENT_SECRET`, or create a local runtime file at `~/Library/Application Support/HuaweiDrive/credentials.json`:
+
+```json
+{
+  "clientSecret": "your-client-secret"
+}
+```
+
+## Runtime Notes
+
+- The Node sync engine stores local state in `.hw-drive-state.json`; it does not require native SQLite modules or node-gyp.
+- Multiple local sync roots are stored in `config.json` as `syncRoots`; legacy `localDir`/`remoteFolder` configs are still accepted.
+- `safeMode: true` means upload-only deletion safety. Set it to `false` only when mirror deletion is explicitly desired.

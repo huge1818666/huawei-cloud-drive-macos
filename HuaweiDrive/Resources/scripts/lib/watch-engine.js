@@ -3,7 +3,7 @@ import path from 'path';
 
 import { normalizeMtimeMs, walkVisibleFiles as walkFiles } from './runtime.js';
 
-export function createBatchScheduler(handler, delayMs = 3000, timerApi = { setTimeout, clearTimeout }) {
+export function createBatchScheduler(handler, delayMs = 3000, timerApi = { setTimeout, clearTimeout }, onError = () => {}) {
   let pending = new Set();
   let timer = null;
 
@@ -13,7 +13,7 @@ export function createBatchScheduler(handler, delayMs = 3000, timerApi = { setTi
       const batch = [...pending];
       pending.clear();
       timer = null;
-      Promise.resolve(handler(batch)).catch(() => {});
+      Promise.resolve(handler(batch)).catch(onError);
     }, delayMs);
   };
 
@@ -49,6 +49,17 @@ export function findPendingRenameMatch(pendingDeletes, parentDir, newName) {
     }
   }
   return null;
+}
+
+export async function isFileRenameContentMatch({ filePath, dbRecord, fsModule = fs, hashFile }) {
+  if (!dbRecord?.remote_id || !dbRecord.sha256) return false;
+  if (!fsModule.existsSync(filePath)) return false;
+
+  const stat = fsModule.statSync(filePath);
+  if (!stat.isFile() || stat.size !== dbRecord.size) return false;
+
+  const hash = await hashFile(filePath);
+  return hash === dbRecord.sha256;
 }
 
 export function shouldQueuePatchFile({ stat, dbRecord }) {

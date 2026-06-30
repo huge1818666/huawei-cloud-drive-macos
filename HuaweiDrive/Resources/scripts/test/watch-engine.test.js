@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildPendingRenameEntry, createBatchScheduler, findPendingRenameMatch, shouldQueuePatchFile } from '../lib/watch-engine.js';
+import { buildPendingRenameEntry, createBatchScheduler, findPendingRenameMatch, isFileRenameContentMatch, shouldQueuePatchFile } from '../lib/watch-engine.js';
 
 test('findPendingRenameMatch pairs rename candidates within the same parent directory', () => {
   const pending = new Map();
@@ -19,6 +19,28 @@ test('shouldQueuePatchFile ignores unchanged normalized mtimes', () => {
 
   assert.equal(shouldQueuePatchFile({ stat, dbRecord }), false);
   assert.equal(shouldQueuePatchFile({ stat: { size: 42, mtimeMs: 1002.1 }, dbRecord }), true);
+});
+
+test('isFileRenameContentMatch only accepts same tracked file content', async () => {
+  const fsModule = {
+    existsSync: () => true,
+    statSync: () => ({ isFile: () => true, size: 42 }),
+  };
+  const dbRecord = { remote_id: 'remote-1', size: 42, sha256: 'known-hash' };
+
+  assert.equal(await isFileRenameContentMatch({
+    filePath: '/tmp/demo/new.txt',
+    dbRecord,
+    fsModule,
+    hashFile: async () => 'known-hash',
+  }), true);
+
+  assert.equal(await isFileRenameContentMatch({
+    filePath: '/tmp/demo/new.txt',
+    dbRecord,
+    fsModule,
+    hashFile: async () => 'different-hash',
+  }), false);
 });
 
 test('createBatchScheduler de-duplicates queued paths before flushing', async () => {
