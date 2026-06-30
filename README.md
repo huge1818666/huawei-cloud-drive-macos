@@ -11,6 +11,16 @@
 - Gitee: https://gitee.com/sunshinewithmoonlight/huaweicloud
 - GitHub 上游同源项目: https://github.com/ccdarkness/huaweicloud
 
+## 开源说明
+
+本项目采用 [MIT License](./LICENSE) 开源。你可以在保留原始版权与许可声明的前提下自由使用、修改、分发和商用。
+
+需要注意的是：
+
+- 本项目按“现状”提供，不附带任何明示或默示担保
+- 它依赖华为云盘开放接口的可用性，接口变化可能影响同步能力
+- 这是社区项目，不代表华为官方立场，也不提供官方级服务承诺
+
 ## 功能
 
 - 菜单栏常驻，支持手动同步和持续监听
